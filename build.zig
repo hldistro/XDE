@@ -302,4 +302,16 @@ pub fn build(b: *std.Build) void {
 
     const run_desktop_step = b.step("run-desktop", "Run xde-desktop");
     run_desktop_step.dependOn(&run_desktop_cmd.step);
+
+    const install_session = b.addSystemCommand(&.{ "sudo", "--", "sh" });
+    install_session.addFileArg(b.path("session/install.sh"));
+    install_session.addDirectoryArg(.{ .relative = .{ .base = .install_bin, .sub_path = "" } });
+    install_session.addDirectoryArg(.{ .relative = .{ .base = .install_prefix, .sub_path = "share/xde" } });
+    install_session.addFileArg(b.path("session/xde-session"));
+    install_session.addFileArg(b.path("session/xde.desktop"));
+    install_session.stdio = .inherit;
+    install_session.step.dependOn(b.getInstallStep());
+
+    const xsession_step = b.step("makeXSession", "Build and install the XDE login session (sudo)");
+    xsession_step.dependOn(&install_session.step);
 }

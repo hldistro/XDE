@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=XDE
+Comment=Start the XDE desktop
+Exec=/usr/local/bin/xde-session
+TryExec=/usr/local/bin/xde-session
+Type=Application
+DesktopNames=XDE

@@ -44,5 +44,11 @@ The C programming language (C11 standard).
 
 [Zig](https://ziglang.org/) - For the build system.
 
+### How to build XDE 
 
-
+Fast way if you had already installed zig compiler:
+```bash
+git clone git@github.com:hldistro/XDE.git
+cd XDE
+zig build makeXSession
+```
