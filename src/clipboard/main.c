@@ -241,7 +241,7 @@ static void OnSettingsUpdate(const XdeSettingsState* state, void* userData) {
     app->dirty = true;
 }
 
-static SDL_Texture* EnsureItemTexture(ClipboardApp* app, ClipboardItem* item) {
+static SDL_Texture* EnsureItemTexture(ClipboardApp* app, ClipboardItem* item, int width, int height) {
     if (!item || item->kind != CLIP_ITEM_IMAGE || !item->data || item->size == 0) {
         return NULL;
     }
@@ -255,6 +255,14 @@ static SDL_Texture* EnsureItemTexture(ClipboardApp* app, ClipboardItem* item) {
     SDL_Surface* surf = IMG_Load_IO(io, true);
     if (!surf) {
         return NULL;
+    }
+    if (surf->w > width || surf->h > height) {
+        SDL_Surface* thumbnail = SDL_ScaleSurface(surf, width, height, SDL_SCALEMODE_LINEAR);
+        SDL_DestroySurface(surf);
+        if (!thumbnail) {
+            return NULL;
+        }
+        surf = thumbnail;
     }
     SDL_Texture* tex = SDL_CreateTextureFromSurface(app->rendererData.renderer, surf);
     SDL_DestroySurface(surf);
@@ -650,9 +658,9 @@ static void RenderPopup(ClipboardApp* app, float dt, UiMouseState mouse, int* ou
                     uint16_t borderW = selected ? 2 : 0;
 
                     if (item->kind == CLIP_ITEM_IMAGE) {
-                        SDL_Texture* tex = EnsureItemTexture(app, item);
                         float tw = 0.0f, th = 0.0f;
                         CalcThumbSize(item->imgWidth, item->imgHeight, &tw, &th);
+                        SDL_Texture* tex = EnsureItemTexture(app, item, (int)tw, (int)th);
 
                         CLAY(cardId,
                              {.layout = {.sizing = {CLAY_SIZING_FIXED(innerW), CLAY_SIZING_FIT(0)},
