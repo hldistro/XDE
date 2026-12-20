@@ -755,6 +755,25 @@ void XdeClip_RestoreFocus(XdeClipCtx* ctx, Window targetWin) {
     XFlush(ctx->dpy);
 }
 
+static bool FocusIsInsideWindow(Display* dpy, Window target) {
+    Window focused;
+    int revert;
+    XGetInputFocus(dpy, &focused, &revert);
+    while (focused != None && focused != PointerRoot && focused != DefaultRootWindow(dpy)) {
+        if (focused == target) {
+            return true;
+        }
+        Window root, parent, *children = NULL;
+        unsigned int count;
+        if (!XQueryTree(dpy, focused, &root, &parent, &children, &count)) {
+            return false;
+        }
+        XFree(children);
+        focused = parent;
+    }
+    return false;
+}
+
 bool XdeClip_SendPaste(XdeClipCtx* ctx, Window targetWin) {
     if (!ctx || !ctx->dpy || !ctx->hasXtest || targetWin == None) {
         return false;
@@ -762,15 +781,6 @@ bool XdeClip_SendPaste(XdeClipCtx* ctx, Window targetWin) {
     XWindowAttributes attrs;
     if (!XGetWindowAttributes(ctx->dpy, targetWin, &attrs) || attrs.map_state != IsViewable) {
         return false;
-    }
-
-    /* Re-assert focus only if it slipped away (e.g. RevertToNone during unmap). */
-    Window focused = None;
-    int revert = RevertToNone;
-    XGetInputFocus(ctx->dpy, &focused, &revert);
-    if (focused == None || focused == PointerRoot || focused == DefaultRootWindow(ctx->dpy)) {
-        XSetInputFocus(ctx->dpy, targetWin, RevertToParent, CurrentTime);
-        XSync(ctx->dpy, False);
     }
 
     KeyCode kcCtrl = XKeysymToKeycode(ctx->dpy, XK_Control_L);
@@ -781,6 +791,13 @@ bool XdeClip_SendPaste(XdeClipCtx* ctx, Window targetWin) {
     }
 
     bool useShift = WindowIsTerminal(ctx->dpy, targetWin) && kcShift != 0;
+    /* Keep other clients from switching focus between the check and the synthetic keystrokes. */
+    XGrabServer(ctx->dpy);
+    if (!FocusIsInsideWindow(ctx->dpy, targetWin)) {
+        XUngrabServer(ctx->dpy);
+        XFlush(ctx->dpy);
+        return false;
+    }
     XTestFakeKeyEvent(ctx->dpy, kcCtrl, True, CurrentTime);
     if (useShift) {
         XTestFakeKeyEvent(ctx->dpy, kcShift, True, CurrentTime);
@@ -791,6 +808,7 @@ bool XdeClip_SendPaste(XdeClipCtx* ctx, Window targetWin) {
         XTestFakeKeyEvent(ctx->dpy, kcShift, False, CurrentTime);
     }
     XTestFakeKeyEvent(ctx->dpy, kcCtrl, False, CurrentTime);
+    XUngrabServer(ctx->dpy);
     XFlush(ctx->dpy);
     return true;
 }
