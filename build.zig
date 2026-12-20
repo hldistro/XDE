@@ -195,6 +195,37 @@ pub fn build(b: *std.Build) void {
     const run_comp_step = b.step("run-compositor", "Run xde-compositor");
     run_comp_step.dependOn(&run_comp_cmd.step);
 
+    const showcase_files = [_][]const u8{
+        "blur_showcase/main.c",
+        "ui/widgets/button/button.c",
+        "ui/widgets/slider/slider.c",
+        "ui/widgets/switch/switch.c",
+    };
+    const showcase_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    showcase_mod.addCSourceFiles(.{
+        .root = b.path("src"),
+        .files = &showcase_files,
+        .flags = &flags,
+    });
+    showcase_mod.addIncludePath(b.path("third-party"));
+    showcase_mod.addIncludePath(b.path("src"));
+    showcase_mod.linkSystemLibrary("SDL3", .{});
+    showcase_mod.linkSystemLibrary("SDL3_ttf", .{});
+    showcase_mod.linkSystemLibrary("SDL3_image", .{});
+    showcase_mod.linkSystemLibrary("X11", .{});
+    showcase_mod.linkSystemLibrary("libcjson", .{});
+    showcase_mod.linkSystemLibrary("m", .{});
+
+    const showcase_exe = b.addExecutable(.{ .name = "xde-blur-showcase", .root_module = showcase_mod });
+    b.installArtifact(showcase_exe);
+
+    const run_showcase_cmd = b.addRunArtifact(showcase_exe);
+    run_showcase_cmd.step.dependOn(b.getInstallStep());
+    run_showcase_cmd.addPassthruArgs();
+
+    const run_showcase_step = b.step("run-blur-showcase", "Run xde-blur-showcase");
+    run_showcase_step.dependOn(&run_showcase_cmd.step);
+
     const adapter_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     adapter_mod.addCSourceFiles(.{
         .root = b.path("src"),
@@ -303,6 +334,68 @@ pub fn build(b: *std.Build) void {
     const run_desktop_step = b.step("run-desktop", "Run xde-desktop");
     run_desktop_step.dependOn(&run_desktop_cmd.step);
 
+    const screenshot_files = [_][]const u8{
+        "common/xde_ipc.c",
+        "screenshot/main.c",
+        "screenshot/capture.c",
+        "screenshot/overlay.c",
+        "screenshot/clipboard.c",
+        "screenshot/notify.c",
+    };
+    const screenshot_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    screenshot_mod.addCSourceFiles(.{
+        .root = b.path("src"),
+        .files = &screenshot_files,
+        .flags = &flags,
+    });
+    screenshot_mod.addIncludePath(b.path("src"));
+    screenshot_mod.linkSystemLibrary("X11", .{});
+    screenshot_mod.linkSystemLibrary("cairo", .{});
+    screenshot_mod.linkSystemLibrary("dbus-1", .{});
+    screenshot_mod.linkSystemLibrary("m", .{});
+
+    const screenshot_exe = b.addExecutable(.{ .name = "xde-screenshot", .root_module = screenshot_mod });
+    b.installArtifact(screenshot_exe);
+
+    const run_screenshot_cmd = b.addRunArtifact(screenshot_exe);
+    run_screenshot_cmd.step.dependOn(b.getInstallStep());
+    run_screenshot_cmd.addPassthruArgs();
+
+    const run_screenshot_step = b.step("run-screenshot", "Run xde-screenshot");
+    run_screenshot_step.dependOn(&run_screenshot_cmd.step);
+
+    const clipboard_files = [_][]const u8{
+        "common/xde_ipc.c",
+        "clipboard/main.c",
+        "clipboard/history.c",
+        "clipboard/x11_clip.c",
+    };
+    const clipboard_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    clipboard_mod.addCSourceFiles(.{
+        .root = b.path("src"),
+        .files = &clipboard_files,
+        .flags = &flags,
+    });
+    clipboard_mod.addIncludePath(b.path("third-party"));
+    clipboard_mod.addIncludePath(b.path("src"));
+    clipboard_mod.linkSystemLibrary("SDL3", .{});
+    clipboard_mod.linkSystemLibrary("SDL3_ttf", .{});
+    clipboard_mod.linkSystemLibrary("SDL3_image", .{});
+    clipboard_mod.linkSystemLibrary("X11", .{});
+    clipboard_mod.linkSystemLibrary("Xfixes", .{});
+    clipboard_mod.linkSystemLibrary("Xtst", .{});
+    clipboard_mod.linkSystemLibrary("m", .{});
+
+    const clipboard_exe = b.addExecutable(.{ .name = "xde-clipboardd", .root_module = clipboard_mod });
+    b.installArtifact(clipboard_exe);
+
+    const run_clipboard_cmd = b.addRunArtifact(clipboard_exe);
+    run_clipboard_cmd.step.dependOn(b.getInstallStep());
+    run_clipboard_cmd.addPassthruArgs();
+
+    const run_clipboard_step = b.step("run-clipboard", "Run xde-clipboardd");
+    run_clipboard_step.dependOn(&run_clipboard_cmd.step);
+
     const install_session = b.addSystemCommand(&.{ "sudo", "--", "sh" });
     install_session.addFileArg(b.path("session/install.sh"));
     install_session.addDirectoryArg(.{ .relative = .{ .base = .install_bin, .sub_path = "" } });
@@ -314,4 +407,15 @@ pub fn build(b: *std.Build) void {
 
     const xsession_step = b.step("makeXSession", "Build and install the XDE login session (sudo)");
     xsession_step.dependOn(&install_session.step);
+
+    const install_system = b.addSystemCommand(&.{ "sudo", "--", "sh" });
+    install_system.addFileArg(b.path("session/install.sh"));
+    install_system.addArg("--no-session");
+    install_system.addDirectoryArg(.{ .relative = .{ .base = .install_bin, .sub_path = "" } });
+    install_system.addDirectoryArg(.{ .relative = .{ .base = .install_prefix, .sub_path = "share/xde" } });
+    install_system.stdio = .inherit;
+    install_system.step.dependOn(b.getInstallStep());
+
+    const install_system_step = b.step("install-system", "Build and install XDE binaries and data without overwriting session files (sudo)");
+    install_system_step.dependOn(&install_system.step);
 }

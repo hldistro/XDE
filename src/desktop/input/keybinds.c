@@ -11,6 +11,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -162,6 +164,64 @@ static void Keybind_ToggleSpotlight(DesktopState* d, int arg) {
     }
 }
 
+static void Keybind_SpawnScreenshot(DesktopState* d, int full) {
+    (void)d;
+    char binPath[600];
+    Keybind_ResolveSiblingBinary("xde-screenshot", binPath, sizeof(binPath));
+
+    if (XdeSpawn_Detach() == 0) {
+        if (full) {
+            char* const argv[] = {binPath, "--full", NULL};
+            execvp(binPath, argv);
+        } else {
+            char* const argv[] = {binPath, NULL};
+            execvp(binPath, argv);
+        }
+        _exit(127);
+    }
+}
+
+static void Keybind_ToggleClipboard(DesktopState* d, int arg) {
+    (void)d;
+    (void)arg;
+    char sockPath[256];
+    const char* envSock = getenv("XDE_CLIPBOARD_SOCKET");
+    const char* runtimeDir = getenv("XDG_RUNTIME_DIR");
+    if (envSock && envSock[0]) {
+        snprintf(sockPath, sizeof(sockPath), "%s", envSock);
+    } else if (runtimeDir && runtimeDir[0]) {
+        snprintf(sockPath, sizeof(sockPath), "%s/xde-clipboard.sock", runtimeDir);
+    } else {
+        snprintf(sockPath, sizeof(sockPath), "/tmp/xde-clipboard-%lu.sock", (unsigned long)getuid());
+    }
+
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd >= 0) {
+        struct sockaddr_un addr;
+        memset(&addr, 0, sizeof(addr));
+        addr.sun_family = AF_UNIX;
+        if (strlen(sockPath) < sizeof(addr.sun_path)) {
+            snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sockPath);
+            if (connect(fd, (const struct sockaddr*)&addr, sizeof(addr)) == 0) {
+                static const char msg[] = "TOGGLE\n";
+                ssize_t ignored = write(fd, msg, sizeof(msg) - 1);
+                (void)ignored;
+                close(fd);
+                return;
+            }
+        }
+        close(fd);
+    }
+
+    char binPath[600];
+    Keybind_ResolveSiblingBinary("xde-clipboardd", binPath, sizeof(binPath));
+    if (XdeSpawn_Detach() == 0) {
+        char* const argv[] = {binPath, NULL};
+        execvp(binPath, argv);
+        _exit(127);
+    }
+}
+
 static void Keybind_ToggleShowDesktop(DesktopState* d, int arg) {
     (void)arg;
     Client_ToggleShowDesktop(d);
@@ -246,6 +306,9 @@ static KeybindEntry KEYBINDS[] = {
     {"restart_comp", DESKTOP_MOD_MASK | XCB_MOD_MASK_SHIFT, XK_c, Keybind_RestartCompositor, 0},
     {"restart_wm", DESKTOP_MOD_MASK | XCB_MOD_MASK_SHIFT, XK_r, Keybind_RestartWm, 0},
     {"quit_de", DESKTOP_MOD_MASK | XCB_MOD_MASK_SHIFT, XK_e, Keybind_Quit, 0},
+    {"screenshot", 0, XK_Print, Keybind_SpawnScreenshot, 0},
+    {"screenshot_full", XCB_MOD_MASK_SHIFT, XK_Print, Keybind_SpawnScreenshot, 1},
+    {"clipboard", DESKTOP_MOD_MASK, XK_v, Keybind_ToggleClipboard, 0},
 };
 
 static const KeybindEntry DEFAULT_KEYBINDS[] = {
@@ -268,6 +331,9 @@ static const KeybindEntry DEFAULT_KEYBINDS[] = {
     {"restart_comp", DESKTOP_MOD_MASK | XCB_MOD_MASK_SHIFT, XK_c, Keybind_RestartCompositor, 0},
     {"restart_wm", DESKTOP_MOD_MASK | XCB_MOD_MASK_SHIFT, XK_r, Keybind_RestartWm, 0},
     {"quit_de", DESKTOP_MOD_MASK | XCB_MOD_MASK_SHIFT, XK_e, Keybind_Quit, 0},
+    {"screenshot", 0, XK_Print, Keybind_SpawnScreenshot, 0},
+    {"screenshot_full", XCB_MOD_MASK_SHIFT, XK_Print, Keybind_SpawnScreenshot, 1},
+    {"clipboard", DESKTOP_MOD_MASK, XK_v, Keybind_ToggleClipboard, 0},
 };
 
 static xcb_keysym_t Keybinds_ParseKeyName(const char* name) {
@@ -303,6 +369,9 @@ static xcb_keysym_t Keybinds_ParseKeyName(const char* name) {
         return XK_BackSpace;
     if (strcasecmp(name, "Delete") == 0)
         return XK_Delete;
+    if (strcasecmp(name, "Print") == 0 || strcasecmp(name, "PrintScreen") == 0 || strcasecmp(name, "Sys_Req") == 0 ||
+        strcasecmp(name, "SysReq") == 0)
+        return XK_Print;
     if ((name[0] == 'F' || name[0] == 'f') && name[1] >= '1' && name[1] <= '9') {
         char* end;
         long fn = strtol(name + 1, &end, 10);

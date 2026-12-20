@@ -1,6 +1,8 @@
 #define _POSIX_C_SOURCE 200809L
 #include "desktop.h"
+#include "../../common/xde_spawn.h"
 #include "../../common/xde_system_theme.h"
+#include "../../common/xde_xkb.h"
 #include "../client/client.h"
 #include "../decor/decor.h"
 #include "../events/events.h"
@@ -159,6 +161,10 @@ static void Desktop_StartPanelbar(DesktopState* d) {
 
 static void Desktop_StartNotifyd(DesktopState* d) {
     d->notifydPid = Desktop_StartSimpleService("XDE_NO_NOTIFYD", "xde-notifyd");
+}
+
+static void Desktop_StartClipboardd(DesktopState* d) {
+    d->clipboardPid = Desktop_StartSimpleService("XDE_NO_CLIPBOARD", "xde-clipboardd");
 }
 
 static void Desktop_StopChild(pid_t* pid) {
@@ -532,7 +538,9 @@ bool Desktop_Init(DesktopState* d) {
     d->wmStateAtom = Desktop_InternAtom(d->conn, "WM_STATE");
     d->atomPanelGlass = Desktop_InternAtom(d->conn, XDE_PANEL_GLASS_ATOM);
     d->atomReduceTransparency = Desktop_InternAtom(d->conn, XDE_REDUCE_TRANSPARENCY_ATOM);
+    d->atomXkbRulesNames = Desktop_InternAtom(d->conn, "_XKB_RULES_NAMES");
     Desktop_PublishTransparency(d);
+    Desktop_EnsureXkbSwitchOption(d);
 
     if (xcb_cursor_context_new(d->conn, d->screen, &d->cursorCtx) >= 0) {
         d->normalCursor = xcb_cursor_load_cursor(d->cursorCtx, "left_ptr");
@@ -561,6 +569,7 @@ bool Desktop_Init(DesktopState* d) {
     Desktop_StartDesktopShell(d);
     Desktop_StartPanelbar(d);
     Desktop_StartNotifyd(d);
+    Desktop_StartClipboardd(d);
     d->running = true;
     return true;
 }
@@ -659,6 +668,56 @@ bool Desktop_SendPanelbarIpc(DesktopState* d, const char* line) {
         return false;
     }
     return true;
+}
+
+void Desktop_EnsureXkbSwitchOption(DesktopState* d) {
+    if (!d || !d->conn || d->root == XCB_NONE || d->atomXkbRulesNames == XCB_NONE) {
+        return;
+    }
+
+    xcb_get_property_cookie_t cookie =
+        xcb_get_property(d->conn, 0, d->root, d->atomXkbRulesNames, XCB_ATOM_STRING, 0, 256);
+    xcb_get_property_reply_t* reply = xcb_get_property_reply(d->conn, cookie, NULL);
+    if (!reply) {
+        return;
+    }
+
+    char layout[sizeof(d->lastXkbFixLayout)] = {0};
+    char options[sizeof(d->lastXkbFixOptions)] = {0};
+    const char* data = (const char*)xcb_get_property_value(reply);
+    int len = xcb_get_property_value_length(reply);
+    if (data && len > 0) {
+        XdeXkb_ExtractRulesFields(data, (size_t)len, layout, sizeof(layout), options, sizeof(options));
+    }
+    free(reply);
+
+    if (!XdeXkb_NeedsDefaultToggle(layout, options)) {
+        d->lastXkbFixLayout[0] = '\0';
+        d->lastXkbFixOptions[0] = '\0';
+        return;
+    }
+
+    if (strcmp(d->lastXkbFixLayout, layout) == 0 && strcmp(d->lastXkbFixOptions, options) == 0) {
+        return;
+    }
+
+    snprintf(d->lastXkbFixLayout, sizeof(d->lastXkbFixLayout), "%s", layout);
+    snprintf(d->lastXkbFixOptions, sizeof(d->lastXkbFixOptions), "%s", options);
+
+    if (XdeSpawn_Detach() == 0) {
+        int devNull = open("/dev/null", O_RDWR);
+        if (devNull >= 0) {
+            dup2(devNull, STDIN_FILENO);
+            dup2(devNull, STDOUT_FILENO);
+            dup2(devNull, STDERR_FILENO);
+            if (devNull > STDERR_FILENO) {
+                close(devNull);
+            }
+        }
+        char* const argv[] = {"setxkbmap", "-option", XDE_XKB_DEFAULT_TOGGLE, NULL};
+        execvp("setxkbmap", argv);
+        _exit(127);
+    }
 }
 
 void Desktop_UpdateFullscreenState(DesktopState* d) {
@@ -870,6 +929,7 @@ void Desktop_Cleanup(DesktopState* d) {
     Desktop_StopChild(&d->panelbarPid);
     Desktop_StopChild(&d->desktopPid);
     Desktop_StopChild(&d->notifydPid);
+    Desktop_StopChild(&d->clipboardPid);
     Desktop_StopChild(&d->xsettingsdPid);
     Desktop_StopCompositor(d);
 

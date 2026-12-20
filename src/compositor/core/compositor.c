@@ -1650,6 +1650,8 @@ vane_win_t* vane_win_add(vane_compositor_t* comp, xcb_window_t id) {
     w->anim_scale_y = 1.0f;
     w->target_opacity = comp->config.default_opacity > 0.01f ? comp->config.default_opacity : 1.0f;
     w->opacity = w->target_opacity;
+    w->blur_region_count = 0;
+    w->blur_owner_fd = -1;
 
     comp->needs_redraw = true;
     vane_debug("[vane] Managing window 0x%x\n", id);
@@ -1729,6 +1731,8 @@ void vane_win_remove(vane_compositor_t* comp, xcb_window_t id) {
             w->texture = 0;
         }
         vane_win_release_pixmap(comp, w);
+        w->blur_region_count = 0;
+        w->blur_owner_fd = -1;
         if (i != comp->window_count - 1) {
             comp->windows[i] = comp->windows[comp->window_count - 1];
             comp->stacking_dirty = true;
@@ -1951,15 +1955,35 @@ void vane_win_update_type(vane_compositor_t* comp, vane_win_t* w) {
         }
     }
 
-    w->panel_glass_surface = w->is_dock && read_flag(comp, w->id, comp->atom_panel_glass);
-    w->is_panel_anchor = w->is_dock && (strcasecmp(w->win_title, "Panelbar") == 0 ||
-                                        (comp->screen_width > 0 && (int)w->width >= comp->screen_width / 2 &&
-                                         w->y + (int)w->height >= comp->screen_height - 8));
-
-    if (rule_taskbar_slide != -1) {
-        w->is_taskbar_ui = (rule_taskbar_slide == 1);
+    bool is_screenshot_overlay = (strcasecmp(w->win_class, "xde-screenshot") == 0 ||
+                                  strcasecmp(w->win_instance, "xde-screenshot") == 0);
+    if (is_screenshot_overlay) {
+        w->is_dock = true;
+        w->is_panel_anchor = false;
+        w->is_taskbar_ui = false;
+        w->panel_glass_surface = false;
+        w->force_blur = false;
+        w->corner_radius = 0;
+        w->border_width = 0;
+    } else if (strcasecmp(w->win_title, "Clipboard") == 0) {
+        w->is_dock = true;
+        w->is_panel_anchor = false;
+        w->is_taskbar_ui = true;
+        w->panel_glass_surface = false;
+        w->force_blur = true;
+        w->corner_radius = 18;
+        w->border_width = 0;
     } else {
-        w->is_taskbar_ui = w->is_panel_anchor;
+        w->panel_glass_surface = w->is_dock && read_flag(comp, w->id, comp->atom_panel_glass);
+        w->is_panel_anchor = w->is_dock && (strcasecmp(w->win_title, "Panelbar") == 0 ||
+                                            (comp->screen_width > 0 && (int)w->width >= comp->screen_width / 2 &&
+                                             w->y + (int)w->height >= comp->screen_height - 8));
+
+        if (rule_taskbar_slide != -1) {
+            w->is_taskbar_ui = (rule_taskbar_slide == 1);
+        } else {
+            w->is_taskbar_ui = w->is_panel_anchor;
+        }
     }
 
     if (w->is_dock) {

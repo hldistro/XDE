@@ -217,6 +217,10 @@ static void Events_OnExpose(DesktopState* d, const xcb_expose_event_t* ev) {
 }
 
 static void Events_OnPropertyNotify(DesktopState* d, const xcb_property_notify_event_t* ev) {
+    if (ev->window == d->root && d->atomXkbRulesNames != XCB_NONE && ev->atom == d->atomXkbRulesNames) {
+        Desktop_EnsureXkbSwitchOption(d);
+        return;
+    }
     DesktopClient* c = Client_Find(d, ev->window);
     if (!c) {
         return;

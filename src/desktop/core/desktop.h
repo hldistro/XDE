@@ -91,9 +91,12 @@ typedef struct {
     xcb_atom_t atomUtf8String;     /* UTF8_STRING atom */
     xcb_atom_t atomXsettingsSelection; /* XSETTINGS selection atom */
     xcb_atom_t atomXsettingsSettings;  /* XSETTINGS settings atom */
+    xcb_atom_t atomXkbRulesNames;      /* _XKB_RULES_NAMES atom */
     xcb_atom_t atomManager;        /* MANAGER atom */
     xcb_window_t xsettingsWin;     /* XSETTINGS owner window */
     uint32_t xsettingsSerial;      /* XSETTINGS change serial */
+    char lastXkbFixLayout[128];    /* Last layout string auto-toggle ran for */
+    char lastXkbFixOptions[256];   /* Last options string auto-toggle ran for */
     bool running;                  /* Main loop running flag */
     bool restartRequested;         /* Whether WM restart was requested */
     uint32_t strutTop;             /* Top panel strut offset */
@@ -108,6 +111,7 @@ typedef struct {
     pid_t desktopPid;              /* PID of the desktop icons/background process */
     pid_t panelbarPid;             /* PID of the panelbar process */
     pid_t notifydPid;              /* PID of the notification daemon */
+    pid_t clipboardPid;            /* PID of the clipboard manager daemon */
     pid_t spotlightPid;            /* PID of the spotlight process */
     pid_t xsettingsdPid;           /* PID of xsettingsd */
     XdeSettingsState settings;     /* Current settings state */
@@ -125,6 +129,7 @@ void Desktop_Cleanup(DesktopState* d);
 void Desktop_RestartCompositor(DesktopState* d);
 bool Desktop_SendPanelbarIpc(DesktopState* d, const char* line);
 void Desktop_UpdateFullscreenState(DesktopState* d);
+void Desktop_EnsureXkbSwitchOption(DesktopState* d);
 uint64_t Desktop_NowMs(void);
 
 #endif

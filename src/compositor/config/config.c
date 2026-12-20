@@ -257,6 +257,20 @@ static void set_defaults(vane_config_t* cfg) {
     cfg->blur.strength = 5;
     cfg->blur.iterations = 3;
     cfg->blur.offset = 2.0f;
+    cfg->blur.prog_angle = 90.0f;
+    cfg->blur.prog_start = 0.0f;
+    cfg->blur.prog_end = 1.0f;
+    cfg->blur.prog_sigma_min = 0.0f;
+    cfg->blur.prog_sigma_max = 24.0f;
+    cfg->blur.prog_curve = 1.5f;
+    cfg->blur.glass_ior = 1.50f;
+    cfg->blur.glass_thickness = 22.0f;
+    cfg->blur.glass_bevel = 28.0f;
+    cfg->blur.glass_profile = VANE_GLASS_PROFILE_SQUIRCLE;
+    cfg->blur.glass_dispersion = 0.035f;
+    cfg->blur.glass_frost = 6.0f;
+    cfg->blur.glass_specular = 0.55f;
+    cfg->blur.glass_saturation = 1.20f;
 
     cfg->profile_enabled = false;
     cfg->profile_verbose = false;
@@ -442,6 +456,141 @@ static bool parse_lua_config(vane_config_t* cfg, const char* path) {
         lua_getfield(L, -1, "offset");
         if (lua_isnumber(L, -1))
             cfg->blur.offset = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+
+        /* Progressive blur flat fields */
+        lua_getfield(L, -1, "prog_angle");
+        if (lua_isnumber(L, -1))
+            cfg->blur.prog_angle = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "prog_start");
+        if (lua_isnumber(L, -1))
+            cfg->blur.prog_start = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "prog_end");
+        if (lua_isnumber(L, -1))
+            cfg->blur.prog_end = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "prog_sigma_min");
+        if (lua_isnumber(L, -1))
+            cfg->blur.prog_sigma_min = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "prog_sigma_max");
+        if (lua_isnumber(L, -1))
+            cfg->blur.prog_sigma_max = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "prog_curve");
+        if (lua_isnumber(L, -1))
+            cfg->blur.prog_curve = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+
+        /* Optional nested progressive = { ... } table */
+        lua_getfield(L, -1, "progressive");
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "angle");
+            if (lua_isnumber(L, -1))
+                cfg->blur.prog_angle = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "start");
+            if (lua_isnumber(L, -1))
+                cfg->blur.prog_start = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "end");
+            if (lua_isnumber(L, -1))
+                cfg->blur.prog_end = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "sigma_min");
+            if (lua_isnumber(L, -1))
+                cfg->blur.prog_sigma_min = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "sigma_max");
+            if (lua_isnumber(L, -1))
+                cfg->blur.prog_sigma_max = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "curve");
+            if (lua_isnumber(L, -1))
+                cfg->blur.prog_curve = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+
+        /* Liquid glass flat fields */
+        lua_getfield(L, -1, "glass_ior");
+        if (lua_isnumber(L, -1))
+            cfg->blur.glass_ior = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "glass_thickness");
+        if (lua_isnumber(L, -1))
+            cfg->blur.glass_thickness = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "glass_bevel");
+        if (lua_isnumber(L, -1))
+            cfg->blur.glass_bevel = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "glass_profile");
+        if (lua_isstring(L, -1)) {
+            cfg->blur.glass_profile = (strcmp(lua_tostring(L, -1), "circle") == 0) ? VANE_GLASS_PROFILE_CIRCLE
+                                                                                   : VANE_GLASS_PROFILE_SQUIRCLE;
+        } else if (lua_isnumber(L, -1)) {
+            cfg->blur.glass_profile = (lua_tointeger(L, -1) == 1) ? VANE_GLASS_PROFILE_CIRCLE
+                                                                  : VANE_GLASS_PROFILE_SQUIRCLE;
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "glass_dispersion");
+        if (lua_isnumber(L, -1))
+            cfg->blur.glass_dispersion = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "glass_frost");
+        if (lua_isnumber(L, -1))
+            cfg->blur.glass_frost = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "glass_specular");
+        if (lua_isnumber(L, -1))
+            cfg->blur.glass_specular = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+        lua_getfield(L, -1, "glass_saturation");
+        if (lua_isnumber(L, -1))
+            cfg->blur.glass_saturation = (float)lua_tonumber(L, -1);
+        lua_pop(L, 1);
+
+        /* Optional nested liquid_glass = { ... } table */
+        lua_getfield(L, -1, "liquid_glass");
+        if (lua_istable(L, -1)) {
+            lua_getfield(L, -1, "ior");
+            if (lua_isnumber(L, -1))
+                cfg->blur.glass_ior = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "thickness");
+            if (lua_isnumber(L, -1))
+                cfg->blur.glass_thickness = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "bevel");
+            if (lua_isnumber(L, -1))
+                cfg->blur.glass_bevel = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "profile");
+            if (lua_isstring(L, -1)) {
+                cfg->blur.glass_profile = (strcmp(lua_tostring(L, -1), "circle") == 0) ? VANE_GLASS_PROFILE_CIRCLE
+                                                                                       : VANE_GLASS_PROFILE_SQUIRCLE;
+            }
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "dispersion");
+            if (lua_isnumber(L, -1))
+                cfg->blur.glass_dispersion = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "frost");
+            if (lua_isnumber(L, -1))
+                cfg->blur.glass_frost = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "specular");
+            if (lua_isnumber(L, -1))
+                cfg->blur.glass_specular = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+            lua_getfield(L, -1, "saturation");
+            if (lua_isnumber(L, -1))
+                cfg->blur.glass_saturation = (float)lua_tonumber(L, -1);
+            lua_pop(L, 1);
+        }
         lua_pop(L, 1);
     }
     lua_pop(L, 1);
@@ -651,6 +800,10 @@ void vane_config_apply(const vane_config_t* cfg, vane_compositor_t* comp) {
                 comp->blur.config.method = VANE_BLUR_METHOD_DUAL_KAWASE;
             } else if (strcmp(cfg->blur.method, "box") == 0) {
                 comp->blur.config.method = VANE_BLUR_METHOD_BOX;
+            } else if (strcmp(cfg->blur.method, "progressive") == 0) {
+                comp->blur.config.method = VANE_BLUR_METHOD_PROGRESSIVE;
+            } else if (strcmp(cfg->blur.method, "liquid_glass") == 0 || strcmp(cfg->blur.method, "glass") == 0) {
+                comp->blur.config.method = VANE_BLUR_METHOD_LIQUID_GLASS;
             } else {
                 comp->blur.config.method = VANE_BLUR_METHOD_GAUSSIAN;
             }
@@ -661,6 +814,24 @@ void vane_config_apply(const vane_config_t* cfg, vane_compositor_t* comp) {
             comp->blur.config.strength = cfg->blur.strength > 0 ? cfg->blur.strength : 5;
             comp->blur.config.iterations = cfg->blur.iterations > 0 ? cfg->blur.iterations : 3;
             comp->blur.config.offset = cfg->blur.offset > 0.01f ? cfg->blur.offset : 2.0f;
+            comp->blur.config.prog_angle = cfg->blur.prog_angle;
+            comp->blur.config.prog_start = cfg->blur.prog_start;
+            comp->blur.config.prog_end = cfg->blur.prog_end;
+            comp->blur.config.prog_sigma_min = cfg->blur.prog_sigma_min >= 0.0f ? cfg->blur.prog_sigma_min : 0.0f;
+            comp->blur.config.prog_sigma_max = cfg->blur.prog_sigma_max >= 0.0f ? cfg->blur.prog_sigma_max : 24.0f;
+            comp->blur.config.prog_curve = cfg->blur.prog_curve >= 0.1f ? cfg->blur.prog_curve : 1.5f;
+            comp->blur.config.glass_ior = cfg->blur.glass_ior >= 1.01f ? cfg->blur.glass_ior : 1.50f;
+            comp->blur.config.glass_thickness = cfg->blur.glass_thickness >= 0.0f ? cfg->blur.glass_thickness : 22.0f;
+            comp->blur.config.glass_bevel = cfg->blur.glass_bevel >= 1.0f ? cfg->blur.glass_bevel : 28.0f;
+            comp->blur.config.glass_profile = cfg->blur.glass_profile == VANE_GLASS_PROFILE_CIRCLE
+                                                  ? VANE_GLASS_PROFILE_CIRCLE
+                                                  : VANE_GLASS_PROFILE_SQUIRCLE;
+            comp->blur.config.glass_dispersion =
+                cfg->blur.glass_dispersion >= 0.0f ? cfg->blur.glass_dispersion : 0.035f;
+            comp->blur.config.glass_frost = cfg->blur.glass_frost >= 0.0f ? cfg->blur.glass_frost : 6.0f;
+            comp->blur.config.glass_specular = cfg->blur.glass_specular >= 0.0f ? cfg->blur.glass_specular : 0.55f;
+            comp->blur.config.glass_saturation =
+                cfg->blur.glass_saturation >= 0.0f ? cfg->blur.glass_saturation : 1.20f;
         } else {
             comp->blur.config.method = VANE_BLUR_METHOD_NONE;
         }

@@ -350,6 +350,8 @@ void Settings_HandleShortcutKeyEvent(SettingsState* s, const SDL_Event* ev) {
         keyName = "Up";
     } else if (key == SDLK_DOWN) {
         keyName = "Down";
+    } else if (key == SDLK_PRINTSCREEN || ev->key.scancode == SDL_SCANCODE_PRINTSCREEN) {
+        keyName = "PrintScreen";
     } else if (key >= SDLK_F1 && key <= SDLK_F12) {
         keyName = Settings_Fmt("F%d", (int)(key - SDLK_F1 + 1));
     }
@@ -371,7 +373,7 @@ void Settings_HandleShortcutKeyEvent(SettingsState* s, const SDL_Event* ev) {
     if (mod & SDL_KMOD_SHIFT) {
         strcat(combo, "Shift+");
     }
-    if (!(mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
+    if (strcmp(keyName, "PrintScreen") != 0 && !(mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL | SDL_KMOD_ALT))) {
         Settings_SetError(s, "Include Super, Ctrl or Alt in the shortcut.");
         return;
     }
@@ -439,7 +441,7 @@ void Settings_RenderDesktopShortcutsPage(SettingsState* s, const SettingsColors*
         if (Settings_ButtonRow(CLAY_ID("KbResetRow"), CLAY_ID("KbResetBtn"), "Reset shortcuts",
                                s->confirmResetAll ? "This replaces your custom XDE shortcuts." : "Restore XDE defaults",
                                s->confirmResetAll ? "Confirm reset" : "Restore defaults",
-                               BUTTON_VARIANT_OUTLINE, &s->btns[20], c, mouse)) {
+                               BUTTON_VARIANT_OUTLINE, &s->btns[30], c, mouse)) {
             s->capturingShortcutIdx = -1;
             if (s->confirmResetAll) {
                 s->confirmResetAll = false;
@@ -454,7 +456,7 @@ void Settings_RenderDesktopShortcutsPage(SettingsState* s, const SettingsColors*
             }
         }
         if (s->confirmResetAll && Settings_ActionButton(CLAY_ID("ShortcutResetCancel"), CLAY_STRING("Cancel"),
-                                                        BUTTON_VARIANT_OUTLINE, &s->btns[21], mouse)) {
+                                                        BUTTON_VARIANT_OUTLINE, &s->btns[31], mouse)) {
             s->confirmResetAll = false;
         }
     }

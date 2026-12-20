@@ -1182,9 +1182,46 @@ static bool ensure_scene_fbo(vane_compositor_t* comp) {
     return true;
 }
 
+static bool window_has_active_blur_regions(const vane_win_t* w) {
+    for (int i = 0; i < w->blur_region_count; ++i) {
+        if (w->blur_regions[i].width > 0 && w->blur_regions[i].height > 0 &&
+            w->blur_regions[i].config.method != VANE_BLUR_METHOD_NONE) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool wants_backdrop(const vane_compositor_t* comp, const vane_win_t* w) {
     return (comp->panel_glass_enabled && w->panel_glass_surface) || w->force_blur ||
            (w->target_opacity > 0.001f && w->target_opacity < 0.999f);
+}
+
+static void draw_blurred_backdrop_quad(vane_compositor_t* comp, GLuint blur_tex, int bx, int by, int bw, int bh,
+                                       float radius, float opacity, float uv_sx, float uv_sy, bool use_panel_clip,
+                                       int clip_max_y) {
+    glBindVertexArray(comp->vao);
+    float bg_quad[16];
+    mat4_model(bg_quad, (float)bx, (float)by, (float)bw, (float)bh);
+    glUseProgram(comp->shader_prog);
+    glUniformMatrix4fv(comp->u_model, 1, GL_FALSE, bg_quad);
+    glUniform2f(comp->u_size, (float)bw, (float)bh);
+    glUniform1f(comp->u_radius, radius);
+    glUniform1f(comp->u_border_width, 0.0f);
+    glUniform1f(comp->u_opacity, opacity);
+    glUniform1i(comp->u_y_inverted, 1);
+    glUniform1i(comp->u_premultiplied, 0);
+    if (comp->u_uv_scale >= 0)
+        glUniform2f(comp->u_uv_scale, uv_sx, uv_sy);
+    glBindTexture(GL_TEXTURE_2D, blur_tex);
+    if (use_panel_clip) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(0, comp->screen_height - clip_max_y, comp->screen_width, clip_max_y);
+    }
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (use_panel_clip) {
+        glDisable(GL_SCISSOR_TEST);
+    }
 }
 
 void vane_renderer_draw_frame(vane_compositor_t* comp) {
@@ -1350,7 +1387,8 @@ void vane_renderer_draw_frame(vane_compositor_t* comp) {
         if (!w->mapped || w->destroying || w->opacity < 0.999f || !w->pixmap_valid ||
             w->pixmap_stale || !w->texture_bound || !w->texture)
             continue;
-        if (w->corner_radius > 0 || w->depth == 32 || (comp->panel_glass_enabled && w->panel_glass_surface))
+        if (w->corner_radius > 0 || w->depth == 32 || w->blur_region_count > 0 ||
+            (comp->panel_glass_enabled && w->panel_glass_surface))
             continue;
         if (w->anim_queue.active || w->geom_animating)
             continue;
@@ -1372,14 +1410,20 @@ void vane_renderer_draw_frame(vane_compositor_t* comp) {
 
     
     bool needs_any_blur = false;
-    if (!comp->reduce_transparency && comp->blur.initialized && comp->blur.config.method != VANE_BLUR_METHOD_NONE) {
+    if (!comp->reduce_transparency && comp->blur.initialized) {
+        bool global_blur_on = (comp->blur.config.method != VANE_BLUR_METHOD_NONE);
         for (int i = start_window_idx; i < comp->window_count; ++i) {
             vane_win_t* w = &comp->windows[i];
             if ((!w->mapped && !w->destroying && !w->anim_queue.active) || w->width == 0 || w->height == 0)
                 continue;
             if (w->opacity <= 0.005f)
                 continue;
-            if (wants_backdrop(comp, w)) {
+            if (w->blur_region_count > 0) {
+                if (window_has_active_blur_regions(w)) {
+                    needs_any_blur = true;
+                    break;
+                }
+            } else if (global_blur_on && wants_backdrop(comp, w)) {
                 needs_any_blur = true;
                 break;
             }
@@ -1499,63 +1543,122 @@ void vane_renderer_draw_frame(vane_compositor_t* comp) {
 
         
         float surface_opacity = w->opacity;
-        bool needs_blur = !comp->reduce_transparency && comp->blur.initialized && comp->blur.config.method != VANE_BLUR_METHOD_NONE &&
-                          (wants_backdrop(comp, w));
-        if (needs_blur) {
-            int bx = (int)floorf(draw_x);
-            int by = (int)floorf(draw_y);
-            int bw = (int)ceilf(draw_w);
-            int bh = (int)ceilf(draw_h);
-            if (bx < 0) {
-                bw += bx;
-                bx = 0;
-            }
-            if (by < 0) {
-                bh += by;
-                by = 0;
-            }
-            if (bx + bw > comp->screen_width)
-                bw = comp->screen_width - bx;
-            if (by + bh > comp->screen_height)
-                bh = comp->screen_height - by;
-            if (bw > 0 && bh > 0) {
+        if (!comp->reduce_transparency && comp->blur.initialized && w->blur_region_count > 0) {
+            int wx0 = (int)floorf(draw_x);
+            int wy0 = (int)floorf(draw_y);
+            int wx1 = (int)ceilf(draw_x + draw_w);
+            int wy1 = (int)ceilf(draw_y + draw_h);
+            if (wx0 < 0)
+                wx0 = 0;
+            if (wy0 < 0)
+                wy0 = 0;
+            if (wx1 > comp->screen_width)
+                wx1 = comp->screen_width;
+            if (wy1 > comp->screen_height)
+                wy1 = comp->screen_height;
+
+            float rscale = (sx + sy) * 0.5f;
+            for (int r = 0; r < w->blur_region_count; ++r) {
+                const vane_blur_region_t* reg = &w->blur_regions[r];
+                if (reg->config.method == VANE_BLUR_METHOD_NONE || reg->width == 0 || reg->height == 0)
+                    continue;
+                int reg_x = (int)lroundf(draw_x + (float)reg->x * sx);
+                int reg_y = (int)lroundf(draw_y + (float)reg->y * sy);
+                int reg_w = (int)lroundf((float)reg->width * sx);
+                int reg_h = (int)lroundf((float)reg->height * sy);
+                int bx = (int)floorf(draw_x + (float)reg->x * sx);
+                int by = (int)floorf(draw_y + (float)reg->y * sy);
+                int bx1 = (int)ceilf(draw_x + (float)(reg->x + (int)reg->width) * sx);
+                int by1 = (int)ceilf(draw_y + (float)(reg->y + (int)reg->height) * sy);
+                if (bx < wx0)
+                    bx = wx0;
+                if (by < wy0)
+                    by = wy0;
+                if (bx1 > wx1)
+                    bx1 = wx1;
+                if (by1 > wy1)
+                    by1 = wy1;
+                int bw = bx1 - bx;
+                int bh = by1 - by;
+                if (bw <= 0 || bh <= 0)
+                    continue;
+
                 vane_profile_blur_begin(comp);
-                float blur_uv_sx = 1.0f, blur_uv_sy = 1.0f;
-                GLuint blur_tex =
-                    vane_blur_process_region_ex(&comp->blur, bx, by, bw, bh, target_fbo,
-                                                target_fbo ? comp->scene_tex : 0, &blur_uv_sx, &blur_uv_sy);
-                
-                active_program = 0;
-                glBindVertexArray(comp->vao);
-                if (blur_tex) {
-                    if (comp->panel_glass_enabled && w->panel_glass_surface)
-                        surface_opacity *= 0.89f;
-                    float bg_quad[16];
-                    mat4_model(bg_quad, (float)bx, (float)by, (float)bw, (float)bh);
-                    if (active_program != comp->shader_prog) {
-                        glUseProgram(comp->shader_prog);
+                if (vane_blur_render_region_direct(
+                        &comp->blur, &reg->config, reg_x, reg_y, reg_w, reg_h, bx, by, bw, bh,
+                        (float)reg->corner_radius * rscale, w->opacity, target_fbo,
+                        target_fbo ? comp->scene_tex : 0, use_panel_clip, 0, comp->screen_height - clip_max_y,
+                        comp->screen_width, clip_max_y)) {
+                    active_program = 0;
+                    glBindVertexArray(comp->vao);
+                } else {
+                    float blur_uv_sx = 1.0f, blur_uv_sy = 1.0f;
+                    GLuint blur_tex = vane_blur_process_region_with_config(
+                        &comp->blur, &reg->config, bx, by, bw, bh, target_fbo, target_fbo ? comp->scene_tex : 0,
+                        &blur_uv_sx, &blur_uv_sy);
+                    active_program = 0;
+                    if (blur_tex) {
+                        draw_blurred_backdrop_quad(comp, blur_tex, bx, by, bw, bh, (float)reg->corner_radius * rscale,
+                                                   w->opacity, blur_uv_sx, blur_uv_sy, use_panel_clip, clip_max_y);
                         active_program = comp->shader_prog;
-                    }
-                    glUniformMatrix4fv(comp->u_model, 1, GL_FALSE, bg_quad);
-                    glUniform2f(comp->u_size, (float)bw, (float)bh);
-                    glUniform1f(comp->u_radius, scaled_radius);
-                    glUniform1f(comp->u_border_width, 0.0f);
-                    glUniform1f(comp->u_opacity, w->opacity);
-                    glUniform1i(comp->u_y_inverted, 1);
-                    glUniform1i(comp->u_premultiplied, 0);
-                    if (comp->u_uv_scale >= 0)
-                        glUniform2f(comp->u_uv_scale, blur_uv_sx, blur_uv_sy);
-                    glBindTexture(GL_TEXTURE_2D, blur_tex);
-                    if (use_panel_clip) {
-                        glEnable(GL_SCISSOR_TEST);
-                        glScissor(0, comp->screen_height - clip_max_y, comp->screen_width, clip_max_y);
-                    }
-                    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-                    if (use_panel_clip) {
-                        glDisable(GL_SCISSOR_TEST);
+                    } else {
+                        glBindVertexArray(comp->vao);
                     }
                 }
                 vane_profile_blur_end(comp);
+            }
+        } else {
+            bool needs_blur = !comp->reduce_transparency && comp->blur.initialized &&
+                              comp->blur.config.method != VANE_BLUR_METHOD_NONE && wants_backdrop(comp, w);
+            if (needs_blur) {
+                int reg_x = (int)lroundf(draw_x);
+                int reg_y = (int)lroundf(draw_y);
+                int reg_w = (int)lroundf(draw_w);
+                int reg_h = (int)lroundf(draw_h);
+                int bx = (int)floorf(draw_x);
+                int by = (int)floorf(draw_y);
+                int bw = (int)ceilf(draw_w);
+                int bh = (int)ceilf(draw_h);
+                if (bx < 0) {
+                    bw += bx;
+                    bx = 0;
+                }
+                if (by < 0) {
+                    bh += by;
+                    by = 0;
+                }
+                if (bx + bw > comp->screen_width)
+                    bw = comp->screen_width - bx;
+                if (by + bh > comp->screen_height)
+                    bh = comp->screen_height - by;
+                if (bw > 0 && bh > 0) {
+                    vane_profile_blur_begin(comp);
+                    if (vane_blur_render_region_direct(
+                            &comp->blur, &comp->blur.config, reg_x, reg_y, reg_w, reg_h, bx, by, bw, bh, scaled_radius,
+                            w->opacity, target_fbo, target_fbo ? comp->scene_tex : 0, use_panel_clip, 0,
+                            comp->screen_height - clip_max_y, comp->screen_width, clip_max_y)) {
+                        if (comp->panel_glass_enabled && w->panel_glass_surface)
+                            surface_opacity *= 0.89f;
+                        active_program = 0;
+                        glBindVertexArray(comp->vao);
+                    } else {
+                        float blur_uv_sx = 1.0f, blur_uv_sy = 1.0f;
+                        GLuint blur_tex = vane_blur_process_region_ex(&comp->blur, bx, by, bw, bh, target_fbo,
+                                                                      target_fbo ? comp->scene_tex : 0, &blur_uv_sx,
+                                                                      &blur_uv_sy);
+                        active_program = 0;
+                        if (blur_tex) {
+                            if (comp->panel_glass_enabled && w->panel_glass_surface)
+                                surface_opacity *= 0.89f;
+                            draw_blurred_backdrop_quad(comp, blur_tex, bx, by, bw, bh, scaled_radius, w->opacity,
+                                                       blur_uv_sx, blur_uv_sy, use_panel_clip, clip_max_y);
+                            active_program = comp->shader_prog;
+                        } else {
+                            glBindVertexArray(comp->vao);
+                        }
+                    }
+                    vane_profile_blur_end(comp);
+                }
             }
         }
 

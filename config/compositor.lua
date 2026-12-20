@@ -22,9 +22,13 @@ config = {
 
 	blur = {
 		enabled = true,
-		method = "dual_kawase",
+		method = "box",
 		iterations = 3,
-		offset = 2.0,
+		offset = 2.00,
+		radius = 10,
+		deviation = 6.00,
+		passes = 2,
+		downsample = 1,
 	},
 
 	rules = {
@@ -35,11 +39,14 @@ config = {
 		{ match_title = "Language", is_dock = true, taskbar_slide = true, corner_radius = 6, blur = true },
 		{ match_title = "TaskbarMenu", is_dock = true, taskbar_slide = true, corner_radius = 10, blur = true },
 		{ match_title = "WidgetPopup", is_dock = true, taskbar_slide = true, corner_radius = 12, blur = true },
+		{ match_title = "Clipboard", is_dock = true, taskbar_slide = true, corner_radius = 18, blur = true },
 		{ match_title = "Task Switcher", is_dock = true, corner_radius = 12, blur = true },
 		{ match_title = "Spotlight", is_dock = true, corner_radius = 14, blur = true },
 		{ match_title = "DesktopMenu", is_dock = true, corner_radius = 10, blur = true },
 		{ match_class = "xde-desktop", corner_radius = 0, blur = false },
 		{ match_class = "xde-notifyd", is_dock = true, corner_radius = 0, blur = false },
+		{ match_class = "xde-screenshot", is_dock = true, taskbar_slide = false, corner_radius = 0, blur = false },
+		{ match_class = "xde-blur-showcase", match_title = "Blur Showcase", corner_radius = 14, blur = false },
 		{ match_title = "Settings", corner_radius = 12 },
 
 		

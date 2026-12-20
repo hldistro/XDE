@@ -1,4 +1,5 @@
 #include "system_status.h"
+#include "../common/xde_xkb.h"
 #include <SDL3/SDL.h>
 #include <X11/XKBlib.h>
 #include <X11/Xatom.h>
@@ -608,8 +609,30 @@ bool SystemStatus_SetLayoutGroup(int index) {
     if (g_layout.display) {
         if (index >= g_layout.xkbGroupCount && g_layout.xkbGroupCount <= 1) {
             const char* pair = (strcmp(g_layout.layouts[0].code, "RU") == 0) ? "ru,us" : "us,ru";
+            char existingOpts[256] = {0};
+            Atom rulesAtom = XInternAtom(g_layout.display, "_XKB_RULES_NAMES", True);
+            if (rulesAtom != None) {
+                Atom actualType = None;
+                int actualFmt = 0;
+                unsigned long nItems = 0, bytesAfter = 0;
+                unsigned char* prop = NULL;
+                if (XGetWindowProperty(g_layout.display, DefaultRootWindow(g_layout.display), rulesAtom, 0, 256,
+                                       False, XA_STRING, &actualType, &actualFmt, &nItems, &bytesAfter,
+                                       &prop) == Success &&
+                    prop && actualType == XA_STRING && actualFmt == 8) {
+                    XdeXkb_ExtractRulesFields((const char*)prop, (size_t)nItems, NULL, 0, existingOpts,
+                                              sizeof(existingOpts));
+                }
+                if (prop) {
+                    XFree(prop);
+                }
+            }
+
             char discard[128];
-            const char* const args[] = {"setxkbmap", "-layout", pair, NULL};
+            const char* const argsWithToggle[] = {"setxkbmap", "-layout", pair, "-option", XDE_XKB_DEFAULT_TOGGLE,
+                                                  NULL};
+            const char* const argsPlain[] = {"setxkbmap", "-layout", pair, NULL};
+            const char* const* args = XdeXkb_HasGroupOption(existingOpts) ? argsPlain : argsWithToggle;
             if (RunCommandCapture(args, discard, sizeof(discard))) {
                 g_layout.xkbGroupCount = 2;
                 g_layout.layouts[index].group = (unsigned int)index;

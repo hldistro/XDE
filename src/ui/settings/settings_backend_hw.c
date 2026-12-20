@@ -3,6 +3,7 @@
 
 #include "backend_util.h"
 #include "../../common/xde_atomic_file.h"
+#include "../../common/xde_xkb.h"
 #include "../asset_path.h"
 #include <errno.h>
 #include "settings_backend.h"
@@ -1033,21 +1034,24 @@ bool Backend_ApplyKeyboardLayouts(SettingsInputState* state, const char* layouts
     const char* args[256] = {"setxkbmap", "-layout", layouts};
     int count = 3;
     char options[sizeof(state->layoutOptions)];
-    if (switchOpt >= 0 && switchOpt < (int)SDL_arraysize(toggles)) {
+    int effectiveSwitch = switchOpt;
+    if (effectiveSwitch < 0 && XdeXkb_NeedsDefaultToggle(layouts, state->layoutOptions)) {
+        effectiveSwitch = 0;
+    }
+    if (effectiveSwitch >= 0 && effectiveSwitch < (int)SDL_arraysize(toggles)) {
         args[count++] = "-option";
         args[count++] = "";
         SDL_strlcpy(options, state->layoutOptions, sizeof(options));
         char* save = NULL;
         for (char* option = strtok_r(options, ",", &save); option && count < 250; option = strtok_r(NULL, ",", &save)) {
-            if (!strncmp(option, "grp:", 4) &&
-                (strstr(option, "_toggle") || strstr(option, "_switch") || strstr(option, "_group"))) {
+            if (!strncmp(option, "grp:", 4)) {
                 continue;
             }
             args[count++] = "-option";
             args[count++] = option;
         }
         args[count++] = "-option";
-        args[count++] = toggles[switchOpt];
+        args[count++] = toggles[effectiveSwitch];
     }
     args[count] = NULL;
     if (!BackendUtil_RunCapture(args, response, sizeof(response), NULL)) {
@@ -1433,6 +1437,9 @@ static const SettingsKeybindEntry DEFAULT_KEYBIND_SPECS[] = {
     {"focus_prev", "Focus Previous Window", "Move focus to previous window", "Super+k", ""},
     {"restart_comp", "Restart Compositor", "Reload xde-compositor", "Super+Shift+c", ""},
     {"restart_wm", "Restart Window Manager", "Hot-restart xde-wm", "Super+Shift+r", ""},
+    {"screenshot", "Screenshot Region", "Select an area and copy to clipboard", "PrintScreen", ""},
+    {"screenshot_full", "Screenshot Full Screen", "Copy full screen to clipboard", "Shift+PrintScreen", ""},
+    {"clipboard", "Clipboard History", "Open clipboard manager", "Super+v", ""},
 };
 
 void Backend_LoadKeybinds(SettingsKeybindEntry* entries, int* outCount) {

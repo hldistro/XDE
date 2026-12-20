@@ -59,10 +59,20 @@ extern bool vane_debug_mode;
 
 
 #define VANE_MAX_WINDOWS 512 
+#define VANE_MAX_BLUR_REGIONS 8
 #define VANE_TARGET_FPS 60   
 #define VANE_FRAME_TIME_MS (1000 / VANE_TARGET_FPS)
 #define VANE_MAX_BIND_FAILURES 3         
 #define VANE_RESIZE_DEBOUNCE_US 16000ULL 
+
+typedef struct {
+    int16_t x;
+    int16_t y;
+    uint16_t width;
+    uint16_t height;
+    uint16_t corner_radius;
+    vane_blur_config_t config;
+} vane_blur_region_t;
 
 
 
@@ -146,6 +156,10 @@ struct vane_win_s {
 
     uint64_t last_configure_us; /* Timestamp of last ConfigureNotify */
     bool resize_pending;   /* Resize debounce pending */
+
+    vane_blur_region_t blur_regions[VANE_MAX_BLUR_REGIONS];
+    int blur_region_count;
+    int blur_owner_fd;
 };
 
 

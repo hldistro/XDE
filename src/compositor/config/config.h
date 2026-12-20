@@ -78,7 +78,23 @@ typedef struct {
     int passes;
     int strength;   
     int iterations; 
-    float offset;   
+    float offset;
+
+    float prog_angle;
+    float prog_start;
+    float prog_end;
+    float prog_sigma_min;
+    float prog_sigma_max;
+    float prog_curve;
+
+    float glass_ior;
+    float glass_thickness;
+    float glass_bevel;
+    int glass_profile;
+    float glass_dispersion;
+    float glass_frost;
+    float glass_specular;
+    float glass_saturation;
 } vane_blur_cfg_t;
 
 

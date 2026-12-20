@@ -217,7 +217,7 @@ bool Backend_SetDefaultPrinter(const char* name);
 void Backend_RefreshCameras(SettingsDevicePrivState* st);
 
 /* ── Keybinds ────────────────────────────────────────────────────────────── */
-#define BACKEND_MAX_KEYBINDS 16
+#define BACKEND_MAX_KEYBINDS 24
 
 typedef struct {
     const char* actionId;

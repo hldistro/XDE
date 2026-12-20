@@ -118,7 +118,197 @@ void vane_ipc_server_destroy(vane_ipc_server_t* ipc) {
     }
 }
 
-static void process_json_line(vane_compositor_t* comp, const char* line) {
+static const char* blur_method_to_str(vane_blur_method_t method) {
+    switch (method) {
+    case VANE_BLUR_METHOD_NONE:
+        return "none";
+    case VANE_BLUR_METHOD_GAUSSIAN:
+        return "gaussian";
+    case VANE_BLUR_METHOD_BOX:
+        return "box";
+    case VANE_BLUR_METHOD_PROGRESSIVE:
+        return "progressive";
+    case VANE_BLUR_METHOD_LIQUID_GLASS:
+        return "liquid_glass";
+    case VANE_BLUR_METHOD_DUAL_KAWASE:
+    default:
+        return "dual_kawase";
+    }
+}
+
+static bool parse_blur_method(const char* name, vane_blur_method_t* out) {
+    if (!name || !out)
+        return false;
+    if (strcmp(name, "none") == 0) {
+        *out = VANE_BLUR_METHOD_NONE;
+        return true;
+    }
+    if (strcmp(name, "dual_kawase") == 0 || strcmp(name, "kawase") == 0) {
+        *out = VANE_BLUR_METHOD_DUAL_KAWASE;
+        return true;
+    }
+    if (strcmp(name, "gaussian") == 0) {
+        *out = VANE_BLUR_METHOD_GAUSSIAN;
+        return true;
+    }
+    if (strcmp(name, "box") == 0) {
+        *out = VANE_BLUR_METHOD_BOX;
+        return true;
+    }
+    if (strcmp(name, "progressive") == 0) {
+        *out = VANE_BLUR_METHOD_PROGRESSIVE;
+        return true;
+    }
+    if (strcmp(name, "liquid_glass") == 0 || strcmp(name, "glass") == 0) {
+        *out = VANE_BLUR_METHOD_LIQUID_GLASS;
+        return true;
+    }
+    return false;
+}
+
+static int clamp_int(int v, int lo, int hi) {
+    if (v < lo)
+        return lo;
+    if (v > hi)
+        return hi;
+    return v;
+}
+
+static float clamp_float(float v, float lo, float hi) {
+    if (v < lo)
+        return lo;
+    if (v > hi)
+        return hi;
+    return v;
+}
+
+static void apply_blur_json_fields(const cJSON* obj, vane_blur_config_t* cfg) {
+    const cJSON* method_item = cJSON_GetObjectItemCaseSensitive(obj, "method");
+    if (cJSON_IsString(method_item) && method_item->valuestring) {
+        vane_blur_method_t parsed = cfg->method;
+        if (parse_blur_method(method_item->valuestring, &parsed)) {
+            cfg->method = parsed;
+        }
+    }
+
+    const cJSON* enabled_item = cJSON_GetObjectItemCaseSensitive(obj, "enabled");
+    if (cJSON_IsBool(enabled_item) && !cJSON_IsTrue(enabled_item)) {
+        cfg->method = VANE_BLUR_METHOD_NONE;
+    }
+
+    const cJSON* item = cJSON_GetObjectItemCaseSensitive(obj, "iterations");
+    if (cJSON_IsNumber(item))
+        cfg->iterations = clamp_int(item->valueint, 1, 6);
+
+    item = cJSON_GetObjectItemCaseSensitive(obj, "offset");
+    if (cJSON_IsNumber(item))
+        cfg->offset = clamp_float((float)item->valuedouble, 0.1f, 10.0f);
+
+    item = cJSON_GetObjectItemCaseSensitive(obj, "radius");
+    if (cJSON_IsNumber(item))
+        cfg->radius = clamp_int(item->valueint, 1, 40);
+
+    item = cJSON_GetObjectItemCaseSensitive(obj, "deviation");
+    if (cJSON_IsNumber(item))
+        cfg->deviation = clamp_float((float)item->valuedouble, 0.1f, 30.0f);
+
+    item = cJSON_GetObjectItemCaseSensitive(obj, "passes");
+    if (cJSON_IsNumber(item))
+        cfg->passes = clamp_int(item->valueint, 1, 5);
+
+    item = cJSON_GetObjectItemCaseSensitive(obj, "downsample");
+    if (cJSON_IsNumber(item))
+        cfg->downsample = clamp_int(item->valueint, 1, 4);
+
+    item = cJSON_GetObjectItemCaseSensitive(obj, "strength");
+    if (cJSON_IsNumber(item))
+        cfg->strength = clamp_int(item->valueint, 1, 20);
+
+    item = cJSON_GetObjectItemCaseSensitive(obj, "prog_angle");
+    if (cJSON_IsNumber(item))
+        cfg->prog_angle = clamp_float((float)item->valuedouble, 0.0f, 360.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "prog_start");
+    if (cJSON_IsNumber(item))
+        cfg->prog_start = clamp_float((float)item->valuedouble, 0.0f, 1.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "prog_end");
+    if (cJSON_IsNumber(item))
+        cfg->prog_end = clamp_float((float)item->valuedouble, 0.0f, 1.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "prog_sigma_min");
+    if (cJSON_IsNumber(item))
+        cfg->prog_sigma_min = clamp_float((float)item->valuedouble, 0.0f, 54.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "prog_sigma_max");
+    if (cJSON_IsNumber(item))
+        cfg->prog_sigma_max = clamp_float((float)item->valuedouble, 0.0f, 54.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "prog_curve");
+    if (cJSON_IsNumber(item))
+        cfg->prog_curve = clamp_float((float)item->valuedouble, 0.2f, 4.0f);
+
+    item = cJSON_GetObjectItemCaseSensitive(obj, "glass_ior");
+    if (cJSON_IsNumber(item))
+        cfg->glass_ior = clamp_float((float)item->valuedouble, 1.01f, 2.50f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "glass_thickness");
+    if (cJSON_IsNumber(item))
+        cfg->glass_thickness = clamp_float((float)item->valuedouble, 0.0f, 80.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "glass_bevel");
+    if (cJSON_IsNumber(item))
+        cfg->glass_bevel = clamp_float((float)item->valuedouble, 1.0f, 120.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "glass_profile");
+    if (cJSON_IsString(item) && item->valuestring) {
+        cfg->glass_profile = (strcmp(item->valuestring, "circle") == 0) ? VANE_GLASS_PROFILE_CIRCLE
+                                                                        : VANE_GLASS_PROFILE_SQUIRCLE;
+    } else if (cJSON_IsNumber(item)) {
+        cfg->glass_profile = (item->valueint == 1) ? VANE_GLASS_PROFILE_CIRCLE : VANE_GLASS_PROFILE_SQUIRCLE;
+    }
+    item = cJSON_GetObjectItemCaseSensitive(obj, "glass_dispersion");
+    if (cJSON_IsNumber(item))
+        cfg->glass_dispersion = clamp_float((float)item->valuedouble, 0.0f, 0.25f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "glass_frost");
+    if (cJSON_IsNumber(item))
+        cfg->glass_frost = clamp_float((float)item->valuedouble, 0.0f, 54.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "glass_specular");
+    if (cJSON_IsNumber(item))
+        cfg->glass_specular = clamp_float((float)item->valuedouble, 0.0f, 2.0f);
+    item = cJSON_GetObjectItemCaseSensitive(obj, "glass_saturation");
+    if (cJSON_IsNumber(item))
+        cfg->glass_saturation = clamp_float((float)item->valuedouble, 0.0f, 2.5f);
+}
+
+static void clear_client_blur_regions(vane_compositor_t* comp, int client_fd) {
+    bool changed = false;
+    for (int i = 0; i < comp->window_count; ++i) {
+        if (comp->windows[i].blur_owner_fd == client_fd) {
+            comp->windows[i].blur_region_count = 0;
+            comp->windows[i].blur_owner_fd = -1;
+            changed = true;
+        }
+    }
+    if (changed) {
+        comp->needs_redraw = true;
+    }
+}
+
+static void send_blur_state(vane_compositor_t* comp, int client_fd) {
+    const vane_blur_config_t* bc = &comp->blur.config;
+    char resp[1024];
+    int n = snprintf(resp, sizeof(resp),
+                     "{\"event\":\"blur_state\",\"enabled\":%s,\"method\":\"%s\",\"iterations\":%d,\"offset\":%.2f,"
+                     "\"radius\":%d,\"deviation\":%.2f,\"passes\":%d,\"downsample\":%d,\"strength\":%d,"
+                     "\"prog_angle\":%.1f,\"prog_start\":%.2f,\"prog_end\":%.2f,\"prog_sigma_min\":%.1f,"
+                     "\"prog_sigma_max\":%.1f,\"prog_curve\":%.2f,"
+                     "\"glass_ior\":%.2f,\"glass_thickness\":%.1f,\"glass_bevel\":%.1f,\"glass_profile\":\"%s\","
+                     "\"glass_dispersion\":%.3f,\"glass_frost\":%.1f,\"glass_specular\":%.2f,\"glass_saturation\":%.2f}\n",
+                     bc->method != VANE_BLUR_METHOD_NONE ? "true" : "false", blur_method_to_str(bc->method),
+                     bc->iterations, bc->offset, bc->radius, bc->deviation, bc->passes, bc->downsample, bc->strength,
+                     bc->prog_angle, bc->prog_start, bc->prog_end, bc->prog_sigma_min, bc->prog_sigma_max,
+                     bc->prog_curve, bc->glass_ior, bc->glass_thickness, bc->glass_bevel,
+                     bc->glass_profile == VANE_GLASS_PROFILE_CIRCLE ? "circle" : "squircle", bc->glass_dispersion,
+                     bc->glass_frost, bc->glass_specular, bc->glass_saturation);
+    if (n > 0 && (size_t)n < sizeof(resp)) {
+        (void)send(client_fd, resp, (size_t)n, MSG_DONTWAIT | MSG_NOSIGNAL);
+    }
+}
+
+static void process_json_line(vane_compositor_t* comp, int client_fd, const char* line) {
     if (!line || !line[0])
         return;
 
@@ -172,6 +362,133 @@ static void process_json_line(vane_compositor_t* comp, const char* line) {
             vane_debug("[vane-ipc] Frame profiling DISABLED\n");
         } else if (strcmp(ev_type, "get_timings") == 0) {
             vane_profile_print_timings(comp, &comp->profile.current, 0.0, 1);
+        } else if (strcmp(ev_type, "blur_get") == 0) {
+            send_blur_state(comp, client_fd);
+        } else if (strcmp(ev_type, "blur_set") == 0) {
+            vane_blur_config_t next = comp->blur.config;
+            const cJSON* enabled_item = cJSON_GetObjectItemCaseSensitive(root, "enabled");
+            const cJSON* method_item = cJSON_GetObjectItemCaseSensitive(root, "method");
+            if (cJSON_IsBool(enabled_item) && cJSON_IsTrue(enabled_item) && !cJSON_IsString(method_item) &&
+                next.method == VANE_BLUR_METHOD_NONE) {
+                vane_blur_method_t fallback = VANE_BLUR_METHOD_DUAL_KAWASE;
+                if (parse_blur_method(comp->config.blur.method, &fallback) && fallback != VANE_BLUR_METHOD_NONE) {
+                    next.method = fallback;
+                } else {
+                    next.method = VANE_BLUR_METHOD_DUAL_KAWASE;
+                }
+            }
+            apply_blur_json_fields(root, &next);
+            comp->blur.config = next;
+            comp->config.blur.enabled = (next.method != VANE_BLUR_METHOD_NONE);
+            if (next.method != VANE_BLUR_METHOD_NONE) {
+                snprintf(comp->config.blur.method, sizeof(comp->config.blur.method), "%s",
+                         blur_method_to_str(next.method));
+            } else if (cJSON_IsString(method_item) && method_item->valuestring) {
+                snprintf(comp->config.blur.method, sizeof(comp->config.blur.method), "%s", method_item->valuestring);
+            }
+            comp->config.blur.iterations = next.iterations;
+            comp->config.blur.offset = next.offset;
+            comp->config.blur.radius = next.radius;
+            comp->config.blur.deviation = next.deviation;
+            comp->config.blur.passes = next.passes;
+            comp->config.blur.downsample = next.downsample;
+            comp->config.blur.strength = next.strength;
+            comp->config.blur.prog_angle = next.prog_angle;
+            comp->config.blur.prog_start = next.prog_start;
+            comp->config.blur.prog_end = next.prog_end;
+            comp->config.blur.prog_sigma_min = next.prog_sigma_min;
+            comp->config.blur.prog_sigma_max = next.prog_sigma_max;
+            comp->config.blur.prog_curve = next.prog_curve;
+            comp->config.blur.glass_ior = next.glass_ior;
+            comp->config.blur.glass_thickness = next.glass_thickness;
+            comp->config.blur.glass_bevel = next.glass_bevel;
+            comp->config.blur.glass_profile = next.glass_profile;
+            comp->config.blur.glass_dispersion = next.glass_dispersion;
+            comp->config.blur.glass_frost = next.glass_frost;
+            comp->config.blur.glass_specular = next.glass_specular;
+            comp->config.blur.glass_saturation = next.glass_saturation;
+            comp->needs_redraw = true;
+            vane_debug("[vane-ipc] blur_set method=%s iter=%d offset=%.2f radius=%d sigma=%.2f passes=%d ds=%d\n",
+                       blur_method_to_str(next.method), next.iterations, next.offset, next.radius, next.deviation,
+                       next.passes, next.downsample);
+        } else if (strcmp(ev_type, "blur_regions") == 0) {
+            const cJSON* win_item = cJSON_GetObjectItemCaseSensitive(root, VANE_JSON_WINDOW_ID);
+            const cJSON* regs_item = cJSON_GetObjectItemCaseSensitive(root, "regions");
+            if (cJSON_IsNumber(win_item) && win_item->valuedouble > 0.0 && cJSON_IsArray(regs_item)) {
+                xcb_window_t win_id = (xcb_window_t)(uint32_t)win_item->valuedouble;
+                vane_win_t* w = vane_win_find(comp, win_id);
+                if (w) {
+                    int count = 0;
+                    const cJSON* reg = NULL;
+                    cJSON_ArrayForEach(reg, regs_item) {
+                        if (count >= VANE_MAX_BLUR_REGIONS)
+                            break;
+                        if (!cJSON_IsObject(reg))
+                            continue;
+                        const cJSON* x_item = cJSON_GetObjectItemCaseSensitive(reg, "x");
+                        const cJSON* y_item = cJSON_GetObjectItemCaseSensitive(reg, "y");
+                        const cJSON* w_item = cJSON_GetObjectItemCaseSensitive(reg, "w");
+                        const cJSON* h_item = cJSON_GetObjectItemCaseSensitive(reg, "h");
+                        if (!cJSON_IsNumber(x_item) || !cJSON_IsNumber(y_item) || !cJSON_IsNumber(w_item) ||
+                            !cJSON_IsNumber(h_item)) {
+                            continue;
+                        }
+                        int rx = clamp_int(x_item->valueint, -32768, 32767);
+                        int ry = clamp_int(y_item->valueint, -32768, 32767);
+                        int rw = clamp_int(w_item->valueint, 0, 65535);
+                        int rh = clamp_int(h_item->valueint, 0, 65535);
+                        if (rw <= 0 || rh <= 0)
+                            continue;
+                        vane_blur_region_t* dst = &w->blur_regions[count];
+                        dst->x = (int16_t)rx;
+                        dst->y = (int16_t)ry;
+                        dst->width = (uint16_t)rw;
+                        dst->height = (uint16_t)rh;
+                        dst->corner_radius = 0;
+                        const cJSON* cr_item = cJSON_GetObjectItemCaseSensitive(reg, "corner_radius");
+                        if (cJSON_IsNumber(cr_item))
+                            dst->corner_radius = (uint16_t)clamp_int(cr_item->valueint, 0, 256);
+                        dst->config = comp->blur.config;
+                        if (dst->config.radius <= 0)
+                            dst->config.radius = 12;
+                        if (dst->config.deviation < 0.1f)
+                            dst->config.deviation = 6.0f;
+                        if (dst->config.downsample <= 0)
+                            dst->config.downsample = 1;
+                        if (dst->config.passes <= 0)
+                            dst->config.passes = 1;
+                        if (dst->config.iterations <= 0)
+                            dst->config.iterations = 3;
+                        if (dst->config.offset < 0.1f)
+                            dst->config.offset = 2.0f;
+                        if (dst->config.prog_curve < 0.1f)
+                            dst->config.prog_curve = 1.5f;
+                        if (dst->config.glass_ior < 1.01f)
+                            dst->config.glass_ior = 1.50f;
+                        if (dst->config.glass_bevel < 1.0f)
+                            dst->config.glass_bevel = 28.0f;
+                        if (dst->config.glass_saturation < 0.0f)
+                            dst->config.glass_saturation = 1.20f;
+                        apply_blur_json_fields(reg, &dst->config);
+                        count++;
+                    }
+                    w->blur_region_count = count;
+                    w->blur_owner_fd = (count > 0) ? client_fd : -1;
+                    comp->needs_redraw = true;
+                }
+            }
+        } else if (strcmp(ev_type, "blur_regions_clear") == 0) {
+            const cJSON* win_item = cJSON_GetObjectItemCaseSensitive(root, VANE_JSON_WINDOW_ID);
+            if (cJSON_IsNumber(win_item) && win_item->valuedouble > 0.0) {
+                vane_win_t* w = vane_win_find(comp, (xcb_window_t)(uint32_t)win_item->valuedouble);
+                if (w) {
+                    w->blur_region_count = 0;
+                    w->blur_owner_fd = -1;
+                    comp->needs_redraw = true;
+                }
+            } else {
+                clear_client_blur_regions(comp, client_fd);
+            }
         }
     }
 
@@ -225,6 +542,7 @@ void vane_ipc_server_poll(vane_ipc_server_t* ipc, vane_compositor_t* comp) {
                     break;
                 
                 vane_debug("[vane-ipc] Client disconnected (slot=%d)\n", i);
+                clear_client_blur_regions(comp, fd);
                 close(fd);
                 ipc->client_fds[i] = -1;
                 ipc->client_buf_lens[i] = 0;
@@ -233,6 +551,7 @@ void vane_ipc_server_poll(vane_ipc_server_t* ipc, vane_compositor_t* comp) {
             if (n == 0) {
                 
                 vane_debug("[vane-ipc] Client disconnected (slot=%d)\n", i);
+                clear_client_blur_regions(comp, fd);
                 close(fd);
                 ipc->client_fds[i] = -1;
                 ipc->client_buf_lens[i] = 0;
@@ -242,7 +561,7 @@ void vane_ipc_server_poll(vane_ipc_server_t* ipc, vane_compositor_t* comp) {
             for (ssize_t offset = 0; offset < n; ++offset) {
                 char* line = ipc->client_buffers[i];
                 if (XdeLineBuffer_Push(line, VANE_IPC_BUFFER_SIZE, &ipc->client_buf_lens[i], buf[offset])) {
-                    process_json_line(comp, line);
+                    process_json_line(comp, fd, line);
                 }
             }
         }
