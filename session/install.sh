@@ -16,7 +16,7 @@ prefix=${DESTDIR:-}/usr/local
 sessions_dir=${DESTDIR:-}/usr/share/xsessions
 
 set -- xde-wm xde-compositor xde-desktop xde-panelbar xde-notifyd \
-    xde-spotlight xde-settings xde-screenshot xde-clipboardd vane-adapter-i3
+    xde-spotlight xde-settings xde-screenshot xde-clipboardd xde-blur-showcase vane-adapter-i3
 
 for executable do
     if [ ! -x "$bin_dir/$executable" ]; then
