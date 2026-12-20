@@ -285,8 +285,8 @@ static const char* fs_prog_down_sep_src =
     "}\n" \
     "vec3 sample_pyr_level(int lvl, vec2 sample_px) {\n" \
     "    if (lvl <= 0) {\n" \
-    "        vec2 inv_s = 1.0 / max(u_screen_size, vec2(1.0));\n" \
-    "        vec2 uv0 = clamp(sample_px * inv_s, 0.5 * inv_s, 1.0 - 0.5 * inv_s);\n" \
+    "        vec2 px = clamp(sample_px - u_halo_rect.xy, vec2(0.5), u_halo_rect.zw - 0.5);\n" \
+    "        vec2 uv0 = px / vec2(textureSize(u_scene, 0));\n" \
     "        vec3 c = texture(u_scene, uv0).rgb;\n" \
     "        return (u_linear_light != 0) ? srgb_to_linear(c) : c;\n" \
     "    }\n" \
@@ -1479,6 +1479,14 @@ bool vane_blur_render_region_direct(vane_blur_t* blur, const vane_blur_config_t*
         max_level = build_gaussian_scale_space(blur, scene_tex, hx, gl_hy, hw, hh, need_sigma, valid_w, valid_h);
     }
 
+    /* The final pass writes to the scene FBO. Sample its level-zero backdrop from
+       a snapshot of this region, including the halo used for refraction. */
+    glActiveTexture(GL_TEXTURE0);
+    ensure_pingpong_fbo_size(blur, hw, hh);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, main_fbo);
+    glBindTexture(GL_TEXTURE_2D, blur->texture[0]);
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, hx, gl_hy, hw, hh);
+
     glBindFramebuffer(GL_FRAMEBUFFER, main_fbo);
     glViewport(0, 0, blur->screen_width, blur->screen_height);
     glEnable(GL_BLEND);
@@ -1494,7 +1502,7 @@ bool vane_blur_render_region_direct(vane_blur_t* blur, const vane_blur_config_t*
         float dx = cosf(angle_rad);
         float dy = -sinf(angle_rad); /* GL bottom-up: 90 deg ramps top -> bottom */
         glUseProgram(blur->progressive_prog);
-        bind_pyramid_textures(blur, scene_tex, max_level, blur->u_pr_scene, blur->u_pr_pyr, blur->u_pr_pyr_valid,
+        bind_pyramid_textures(blur, blur->texture[0], max_level, blur->u_pr_scene, blur->u_pr_pyr, blur->u_pr_pyr_valid,
                               blur->u_pr_pyr_alloc, valid_w, valid_h);
         glUniform4f(blur->u_pr_quad_rect, (float)clip_x, (float)gl_clip_y, (float)clip_w, (float)clip_h);
         glUniform4f(blur->u_pr_region_rect, (float)reg_x, (float)gl_reg_y, (float)reg_w, (float)reg_h);
@@ -1534,7 +1542,7 @@ bool vane_blur_render_region_direct(vane_blur_t* blur, const vane_blur_config_t*
             }
         }
         glUseProgram(blur->liquid_glass_prog);
-        bind_pyramid_textures(blur, scene_tex, max_level, blur->u_lg_scene, blur->u_lg_pyr, blur->u_lg_pyr_valid,
+        bind_pyramid_textures(blur, blur->texture[0], max_level, blur->u_lg_scene, blur->u_lg_pyr, blur->u_lg_pyr_valid,
                               blur->u_lg_pyr_alloc, valid_w, valid_h);
         glUniform4f(blur->u_lg_quad_rect, (float)clip_x, (float)gl_clip_y, (float)clip_w, (float)clip_h);
         glUniform4f(blur->u_lg_region_rect, (float)reg_x, (float)gl_reg_y, (float)reg_w, (float)reg_h);
