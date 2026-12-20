@@ -3,6 +3,7 @@
 #define CLAY_IMPLEMENTATION
 
 #include "clay.h"
+#include "config_edit.h"
 #include "common/xde_atomic_file.h"
 #include "common/xde_line_buffer.h"
 #include "common/xde_palette.h"
@@ -824,9 +825,9 @@ static void ResolveConfigPath(const ShowcaseApp* app, char* out, size_t outSize)
     }
 }
 
-static void WriteBlurBlock(FILE* out, BlurMode mode, const BlurParams* p) {
+static void WriteBlurTable(FILE* out, BlurMode mode, const BlurParams* p) {
     fprintf(out,
-            "\tblur = {\n"
+            "{\n"
             "\t\tenabled = %s,\n"
             "\t\tmethod = \"%s\",\n"
             "\t\titerations = %d,\n"
@@ -849,7 +850,7 @@ static void WriteBlurBlock(FILE* out, BlurMode mode, const BlurParams* p) {
             "\t\tglass_frost = %.1f,\n"
             "\t\tglass_specular = %.2f,\n"
             "\t\tglass_saturation = %.2f,\n"
-            "\t},\n",
+            "\t}",
             mode == BLUR_NONE ? "false" : "true", BlurMode_Id(mode), p->iterations, p->offset, p->radius, p->deviation,
             p->passes, p->downsample, p->progAngle, p->progStart, p->progEnd, p->progSigmaMin, p->progSigmaMax,
             p->progCurve, p->glassIor, p->glassThickness, p->glassBevel,
@@ -865,88 +866,57 @@ static bool SaveBlurToConfig(ShowcaseApp* app) {
         return false;
     }
 
+    char templatePath[768];
     FILE* in = fopen(targetPath, "r");
     if (!in && errno == ENOENT) {
-        char tmplPath[768];
-        Ui_ResolveAssetPath("config/compositor.lua", tmplPath, sizeof(tmplPath));
-        in = fopen(tmplPath, "r");
+        Ui_ResolveAssetPath("config/compositor.lua", templatePath, sizeof(templatePath));
+        in = fopen(templatePath, "r");
     }
-
-    char tmpPath[560];
-    FILE* out = XdeAtomicFile_Open(targetPath, tmpPath, sizeof(tmpPath));
-    if (!out) {
-        if (in) {
-            fclose(in);
-        }
-        SetStatus(app, "Save failed: cannot open config file");
+    if (!in && errno != ENOENT) {
+        SetStatus(app, "Save failed: cannot read config file");
         return false;
     }
 
-    const BlurMode mode = app->selected;
-    const BlurParams* p = &app->params[mode];
-
-    if (!in) {
-        fputs("config = {\n", out);
-        WriteBlurBlock(out, mode, p);
-        fputs("}\n\nreturn config\n", out);
-        bool ok = XdeAtomicFile_Commit(out, tmpPath, targetPath, true);
-        SetStatus(app, ok ? "Saved compositor.lua" : "Save failed");
-        return ok;
-    }
-
-    char* line = NULL;
-    size_t cap = 0;
-    bool inBlur = false;
-    bool wroteBlur = false;
-    int braceDepth = 0;
-    while (getline(&line, &cap, in) >= 0) {
-        if (!inBlur) {
-            const char* trim = line;
-            while (*trim == ' ' || *trim == '\t') {
-                trim++;
-            }
-            if (strncmp(trim, "blur", 4) == 0 && (trim[4] == ' ' || trim[4] == '\t' || trim[4] == '=') &&
-                strchr(trim, '{') != NULL) {
-                inBlur = true;
-                braceDepth = 0;
-                for (const char* c = trim; *c; c++) {
-                    if (*c == '{') {
-                        braceDepth++;
-                    } else if (*c == '}') {
-                        braceDepth--;
-                    }
-                }
-                WriteBlurBlock(out, mode, p);
-                wroteBlur = true;
-                if (braceDepth <= 0) {
-                    inBlur = false;
-                }
-                continue;
-            }
-            if (!wroteBlur && strncmp(trim, "rules", 5) == 0 && strchr(trim, '{') != NULL) {
-                WriteBlurBlock(out, mode, p);
-                fputc('\n', out);
-                wroteBlur = true;
-            }
-            fputs(line, out);
-        } else {
-            for (const char* c = line; *c; c++) {
-                if (*c == '{') {
-                    braceDepth++;
-                } else if (*c == '}') {
-                    braceDepth--;
-                }
-            }
-            if (braceDepth <= 0) {
-                inBlur = false;
-            }
+    char* buffer = NULL;
+    const char* source = "config = {\n}\n\nreturn config\n";
+    if (in) {
+        size_t capacity = 0;
+        ssize_t bytes = getdelim(&buffer, &capacity, '\0', in);
+        bool complete = bytes > 0 && feof(in) && !ferror(in);
+        fclose(in);
+        if (!complete) {
+            free(buffer);
+            SetStatus(app, "Save failed: invalid Lua config");
+            return false;
         }
+        source = buffer;
     }
-    free(line);
-    bool complete = feof(in) && !ferror(in);
-    fclose(in);
 
-    bool ok = XdeAtomicFile_Commit(out, tmpPath, targetPath, complete && wroteBlur);
+    const char *begin, *end;
+    if (!Showcase_FindBlurTable(source, &begin, &end)) {
+        free(buffer);
+        SetStatus(app, "Save failed: invalid Lua or unsupported config table");
+        return false;
+    }
+    char tmpPath[560];
+    FILE* out = XdeAtomicFile_Open(targetPath, tmpPath, sizeof(tmpPath));
+    if (!out) {
+        free(buffer);
+        SetStatus(app, "Save failed: cannot open config file");
+        return false;
+    }
+    const BlurMode mode = app->selected;
+    fwrite(source, 1, (size_t)(begin - source), out);
+    if (begin == end)
+        fputs("\n\tblur = ", out);
+    WriteBlurTable(out, mode, &app->params[mode]);
+    if (begin == end)
+        fputs(",\n", out);
+    fputs(end, out);
+    free(buffer);
+
+    bool valid = fflush(out) == 0 && Showcase_CheckLuaFile(tmpPath);
+    bool ok = XdeAtomicFile_Commit(out, tmpPath, targetPath, valid);
     if (ok) {
         char msg[128];
         snprintf(msg, sizeof(msg), "Saved %s to compositor.lua", BlurMode_Label(mode));

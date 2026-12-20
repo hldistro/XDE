@@ -197,6 +197,7 @@ pub fn build(b: *std.Build) void {
 
     const showcase_files = [_][]const u8{
         "blur_showcase/main.c",
+        "blur_showcase/config_edit.c",
         "ui/widgets/button/button.c",
         "ui/widgets/slider/slider.c",
         "ui/widgets/switch/switch.c",
@@ -214,6 +215,7 @@ pub fn build(b: *std.Build) void {
     showcase_mod.linkSystemLibrary("SDL3_image", .{});
     showcase_mod.linkSystemLibrary("X11", .{});
     showcase_mod.linkSystemLibrary("libcjson", .{});
+    showcase_mod.linkSystemLibrary("lua", .{});
     showcase_mod.linkSystemLibrary("m", .{});
 
     const showcase_exe = b.addExecutable(.{ .name = "xde-blur-showcase", .root_module = showcase_mod });
@@ -225,6 +227,17 @@ pub fn build(b: *std.Build) void {
 
     const run_showcase_step = b.step("run-blur-showcase", "Run xde-blur-showcase");
     run_showcase_step.dependOn(&run_showcase_cmd.step);
+
+    const config_test_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
+    config_test_mod.addCSourceFiles(.{
+        .files = &.{ "tests/blur_config_edit.c", "src/blur_showcase/config_edit.c" },
+        .flags = &flags,
+    });
+    config_test_mod.addIncludePath(b.path("src"));
+    config_test_mod.linkSystemLibrary("lua", .{});
+    const config_test = b.addExecutable(.{ .name = "blur-config-test", .root_module = config_test_mod });
+    const test_step = b.step("test", "Run regression tests");
+    test_step.dependOn(&b.addRunArtifact(config_test).step);
 
     const adapter_mod = b.createModule(.{ .target = target, .optimize = optimize, .link_libc = true });
     adapter_mod.addCSourceFiles(.{
