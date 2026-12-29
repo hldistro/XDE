@@ -2,6 +2,8 @@
 #define _GNU_SOURCE
 
 #include "desktop_fs.h"
+#include "../../common/xde_ipc.h"
+#include "../../common/xde_spawn.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
@@ -921,10 +923,27 @@ bool DesktopFs_TrashItem(DesktopFsState* fs, int index) {
 
 void DesktopFs_OpenTerminalHere(const DesktopFsState* fs) {
     const char* cwd = (fs && fs->desktopDir[0]) ? fs->desktopDir : getenv("HOME");
-    const char* cmd = "command -v kitty >/dev/null 2>&1 && exec kitty || "
-                      "command -v alacritty >/dev/null 2>&1 && exec alacritty || "
-                      "exec xterm";
-    Fs_SpawnDetached(cmd, cwd);
+    if (XdeSpawn_Detach() == 0) {
+        if (cwd && cwd[0]) {
+            (void)chdir(cwd);
+        }
+        int devNull = open("/dev/null", O_RDWR);
+        if (devNull >= 0) {
+            dup2(devNull, STDIN_FILENO);
+            if (devNull > STDERR_FILENO) {
+                close(devNull);
+            }
+        }
+        char preferred[128];
+        if (XdeIpc_GetPreferredTerminal(preferred, sizeof(preferred))) {
+            execlp(preferred, preferred, (char*)NULL);
+        }
+        const char* const fallback[] = {"kitty", "alacritty", "xterm", NULL};
+        for (size_t i = 0; fallback[i]; i++) {
+            execlp(fallback[i], fallback[i], (char*)NULL);
+        }
+        _exit(127);
+    }
 }
 
 void DesktopFs_OpenFolderInManager(const DesktopFsState* fs) {
